@@ -1,6 +1,6 @@
 # DeepSIGH
 
-**Deep Scan Interpretation & Guided Hypothesis** — a chest X-ray clinical decision-support tool built for the Oxford Clinical AI Hackathon 2026 (Challenge 4). **Awarded 1st place.**
+A chest X-ray clinical decision-support tool built for the Oxford Clinical AI Hackathon 2026 (Challenge 4). **Awarded 1st place.**
 
 ## What it does
 
@@ -9,12 +9,12 @@ DeepSIGH takes a chest X-ray image and produces a structured radiological report
 ## Features
 
 - **18-pathology classification** using TorchXRayVision DenseNet-121 (`densenet121-res224-nih`), focused on pneumonia triage
-- **GradCAM heatmaps** — separate Pneumonia and Consolidation channels plus a score-weighted combined overlay
-- **Edge activation warnings** — flags heatmap activations near image borders (likely artefactual) with warning markers at the centroid of the problematic region
-- **Paediatric detection** — gradient-based chest wall analysis issues a warning when the model may be operating outside its training distribution (adult-only)
-- **RAG-grounded report generation** — GPT-4o-mini retrieves relevant NICE/CKS guideline chunks from a local ChromaDB vector store and produces a structured clinical summary
-- **Guardrails** — uncertainty floor, normal safety gate, and anti-infective recommendation trigger at pneumonia score ≥ 0.60
-- **HTML report card** — embedded GradCAM, QC metadata, and clinical findings in a formatted downloadable report
+- **GradCAM heatmaps** - separate Pneumonia and Consolidation channels plus a score-weighted combined overlay
+- **Edge activation warnings** - flags heatmap activations near image borders (likely artefactual) with warning markers at the centroid of the problematic region
+- **Paediatric detection** - gradient-based chest wall analysis issues a warning when the model may be operating outside its training distribution (adult-only)
+- **RAG-grounded report generation** - GPT-4o-mini retrieves relevant NICE/CKS guideline chunks from a local ChromaDB vector store and produces a structured clinical summary
+- **Guardrails** - uncertainty floor, normal safety gate, and anti-infective recommendation trigger at pneumonia score >= 0.60
+- **HTML report card** - embedded GradCAM, QC metadata, and clinical findings in a formatted downloadable report
 
 ## Tabs
 
@@ -55,11 +55,11 @@ See `requirements.txt`. Key dependencies:
 
 ## Test images
 
-- `test_images/` — 5 pneumonia and 5 normal chest X-rays
-- `test_data_for_live_demo/` — 10 images used for live demonstration
+- `test_images/` - 5 pneumonia and 5 normal chest X-rays
+- `test_data_for_live_demo/` - 10 images used for live demonstration
 
 ## Model
 
-TorchXRayVision `densenet121-res224-nih` — trained on NIH ChestX-ray14. Pneumonia prediction uses the maximum of the Pneumonia and Consolidation sigmoid scores with a threshold of 0.60.
+TorchXRayVision `densenet121-res224-nih` - trained on NIH ChestX-ray14. Pneumonia prediction uses the maximum of the Pneumonia and Consolidation sigmoid scores with a threshold of 0.60.
 
 > **Disclaimer:** This tool is for research and educational purposes only. It is not a validated medical device and should not be used for clinical decision-making without appropriate oversight.
