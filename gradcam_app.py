@@ -9,8 +9,6 @@ import base64
 import hashlib
 from scipy.ndimage import uniform_filter1d
 from skimage.filters import gaussian as sk_gaussian
-os.environ['HF_HUB_OFFLINE'] = '1'
-os.environ['HF_DATASETS_OFFLINE'] = '1'
 
 import numpy as np
 import torch
