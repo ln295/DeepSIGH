@@ -38,6 +38,8 @@ THRESHOLD_HIGH       = 0.50
 THRESHOLD_BORDERLINE = 0.20
 NORMAL_SAFETY_GATE   = 0.70
 UNCERTAINTY_FLOOR    = 0.25
+OOD_TOP_SCORE_FLOOR  = 0.35
+CONSOLIDATION_PNEUMONIA_THRESHOLD = 0.63
 
 # ── Step 7: Challenge-class mapping ───────────────────────────────────────────
 CHALLENGE_CLASSES = {
@@ -260,6 +262,112 @@ st.markdown("""
     background: rgba(61, 106, 191, 0.5) !important;
     border-color: #3d6abf !important;
   }
+
+  /* ── Responsive status banner ── */
+  .pneumonia-status {
+    border-radius: 10px;
+    padding: 14px 18px;
+    margin-bottom: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+    flex-wrap: wrap;
+  }
+  .pneumonia-status__sign {
+    font-size: 1.08rem;
+    font-weight: 800;
+    line-height: 1.25;
+  }
+  .pneumonia-status__meta {
+    font-size: 0.82rem;
+    color: #c8cfe0;
+    line-height: 1.55;
+    text-align: right;
+    min-width: 260px;
+  }
+
+  @media (max-width: 900px) {
+    .block-container {
+      padding-left: 1.2rem !important;
+      padding-right: 1.2rem !important;
+    }
+    .title-block {
+      gap: 14px;
+      padding-bottom: 18px;
+      margin-bottom: 20px;
+    }
+    .title-icon {
+      width: 56px;
+      height: 56px;
+      border-radius: 12px;
+      font-size: 1.55rem;
+    }
+    .title-text h1 {
+      font-size: 2.65rem;
+    }
+    [data-testid="stTabs"] [role="tablist"] {
+      overflow-x: auto;
+      flex-wrap: nowrap;
+      scrollbar-width: thin;
+    }
+    [data-testid="stTabs"] [role="tab"] {
+      flex: 0 0 auto;
+      white-space: nowrap;
+    }
+  }
+
+  @media (max-width: 640px) {
+    .block-container {
+      padding-top: 1rem !important;
+      padding-left: 0.75rem !important;
+      padding-right: 0.75rem !important;
+    }
+    .title-block {
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .title-icon {
+      width: 44px;
+      height: 44px;
+      border-radius: 10px;
+      font-size: 1.25rem;
+    }
+    .title-text h1 {
+      font-size: 2rem;
+      line-height: 1.05;
+    }
+    .title-text p {
+      font-size: 0.66rem;
+      line-height: 1.45;
+    }
+    .pneumonia-status {
+      align-items: flex-start;
+      padding: 12px 14px;
+    }
+    .pneumonia-status__sign {
+      width: 100%;
+      font-size: 1rem;
+    }
+    .pneumonia-status__meta {
+      width: 100%;
+      min-width: 0;
+      text-align: left;
+      font-size: 0.76rem;
+    }
+    [data-testid="stTabs"] [role="tab"] {
+      font-size: 0.72rem !important;
+      padding: 6px 10px !important;
+    }
+    div[data-testid="stButton"] > button {
+      min-height: 42px !important;
+      font-size: 0.72rem !important;
+      white-space: normal !important;
+    }
+    [data-testid="stFileUploader"] section {
+      padding: 8px !important;
+    }
+  }
 </style>
 """, unsafe_allow_html=True)
 
@@ -337,9 +445,13 @@ def classify_and_report(img_hash, weights, _probs, api_key):
 # ── Step 9: Clinical guardrails ───────────────────────────────────────────────
 def apply_guardrails(pred_class, confidence, full_findings):
     alerts = []
-    pneu_raw = max(full_findings.get('Pneumonia', 0), full_findings.get('Consolidation', 0))
+    pneu_raw = full_findings.get('Pneumonia', 0)
+    consolidation_raw = full_findings.get('Consolidation', 0)
+    pneumonia_sign = pneu_raw >= THRESHOLD or consolidation_raw >= CONSOLIDATION_PNEUMONIA_THRESHOLD
     if pneu_raw >= THRESHOLD_BORDERLINE:
-        alerts.append(f'⚠ EXPEDITED REVIEW — Pneumonia/Consolidation score {pneu_raw:.2f}')
+        alerts.append(f'⚠ EXPEDITED REVIEW — Pneumonia score {pneu_raw:.2f}')
+    if consolidation_raw >= CONSOLIDATION_PNEUMONIA_THRESHOLD:
+        alerts.append(f'⚠ CONSOLIDATION PNEUMONIA FLAG — Consolidation score {consolidation_raw:.2f} ≥ {CONSOLIDATION_PNEUMONIA_THRESHOLD:.2f}; flag as pneumonia sign')
     if confidence < UNCERTAINTY_FLOOR:
         alerts.append(f'⚠ UNCERTAIN — Max composite score {confidence:.2f} < {UNCERTAINTY_FLOOR} — Senior Radiologist Review Required')
     if pred_class == 'Normal' and confidence < NORMAL_SAFETY_GATE:
@@ -351,9 +463,142 @@ def apply_guardrails(pred_class, confidence, full_findings):
     if borderline:
         bl_str = ', '.join(f'{p} ({v:.2f})' for p, v in sorted(borderline, key=lambda x: -x[1])[:3])
         alerts.append(f'ℹ Borderline secondary findings: {bl_str}')
-    if pneu_raw >= 0.60:
-        alerts.append(f'💊 RECOMMENDATION — Pneumonia score {pneu_raw:.2f} ≥ 0.60: urgent clinical review advised for appropriate anti-infective treatment')
+    if pneumonia_sign:
+        alerts.append(f'💊 RECOMMENDATION — Pneumonia sign threshold met: Pneumonia {pneu_raw:.2f} / Consolidation {consolidation_raw:.2f}. Urgent clinical review advised for appropriate anti-infective treatment')
     return pred_class, alerts
+
+
+def assess_model_uncertainty(scores_dict):
+    ranked = sorted(scores_dict.items(), key=lambda x: x[1], reverse=True)
+    top_name, top_score = ranked[0]
+    uncertain = top_score < OOD_TOP_SCORE_FLOOR
+    reasons = []
+    if top_score < OOD_TOP_SCORE_FLOOR:
+        reasons.append(f"top pathology score is low ({top_name} {top_score:.2f})")
+    return uncertain, reasons
+
+
+def assess_plain_chest_xray_appearance(pil_img):
+    """
+    Lightweight modality/field-of-view screen.
+    Flags images that look unlike a plain PA/AP chest radiograph, such as
+    angiographic/MR-style vascular images on a black background.
+    """
+    img = np.array(pil_img.convert('L')).astype(np.float32) / 255.0
+    lo, hi = np.percentile(img, [1, 99])
+    if hi > lo:
+        img = np.clip((img - lo) / (hi - lo), 0, 1)
+    h, w = img.shape
+    sm = sk_gaussian(img, sigma=1.2)
+
+    gy, gx = np.gradient(sm)
+    grad = np.sqrt(gx ** 2 + gy ** 2)
+
+    def _count_parallel_bands(mask, min_gap=3, min_width=2):
+        count, run = 0, 0
+        last_counted = -min_gap
+        for i, active in enumerate(mask):
+            if active:
+                run += 1
+                continue
+            if run >= min_width and i - run - last_counted >= min_gap:
+                count += 1
+                last_counted = i
+            run = 0
+        if run >= min_width and len(mask) - run - last_counted >= min_gap:
+            count += 1
+        return count
+
+    dark_frac = float(np.mean(sm < 0.12))
+    bright_frac = float(np.mean(sm > 0.62))
+    midtone_frac = float(np.mean((sm > 0.18) & (sm < 0.62)))
+    strong_edge_frac = float(np.mean(grad > 0.030))
+    central_top = sm[:max(1, int(h * 0.36)), int(w * 0.36):max(int(w * 0.64), int(w * 0.36) + 1)]
+    central_top_bright = float(np.mean(central_top > 0.55))
+    chest_rows = slice(int(h * 0.16), int(h * 0.72))
+    left_lung = sm[chest_rows, int(w * 0.12):int(w * 0.46)]
+    right_lung = sm[chest_rows, int(w * 0.54):int(w * 0.88)]
+    left_rib_edges = np.abs(np.gradient(left_lung, axis=0))
+    right_rib_edges = np.abs(np.gradient(right_lung, axis=0))
+    rib_edge_threshold = 0.020
+    left_row_coverage = np.mean(left_rib_edges > rib_edge_threshold, axis=1)
+    right_row_coverage = np.mean(right_rib_edges > rib_edge_threshold, axis=1)
+    bilateral_rib_mask = (left_row_coverage > 0.08) & (right_row_coverage > 0.08)
+    bilateral_rib_rows = float(np.mean(bilateral_rib_mask))
+    parallel_bone_count = _count_parallel_bands(bilateral_rib_mask)
+    border = np.concatenate([
+        sm[:max(1, int(h * 0.08)), :].ravel(),
+        sm[-max(1, int(h * 0.08)):, :].ravel(),
+        sm[:, :max(1, int(w * 0.08))].ravel(),
+        sm[:, -max(1, int(w * 0.08)):].ravel(),
+    ])
+    dark_border_frac = float(np.mean(border < 0.12))
+
+    signals, score = [], 0
+    if dark_frac > 0.36 and midtone_frac < 0.42:
+        signals.append('large black background with limited radiographic soft-tissue field')
+        score += 2
+    if dark_border_frac > 0.58:
+        signals.append('mostly black image border, atypical for a plain chest radiograph')
+        score += 1
+    if strong_edge_frac > 0.055 and bright_frac > 0.012:
+        signals.append('prominent thin high-contrast branching/vascular structures')
+        score += 2
+    if central_top_bright > 0.045:
+        signals.append('bright central superior vascular column, atypical for a plain chest X-ray')
+        score += 1
+    if dark_frac > 0.30 and bright_frac > 0.018 and strong_edge_frac > 0.040:
+        signals.append('angiographic-style contrast pattern rather than a plain radiograph')
+        score += 2
+    if parallel_bone_count >= 4:
+        signals.append(f'{parallel_bone_count} parallel bilateral rib-like bone bands detected, supporting chest X-ray field')
+        score -= 3
+    elif parallel_bone_count <= 1:
+        signals.append(f'only {parallel_bone_count} parallel bilateral rib-like bone band(s) detected')
+        score += 2
+    elif bilateral_rib_rows < 0.035:
+        signals.append('limited bilateral rib-like bone structure detected')
+        score += 1
+
+    if score >= 5:
+        return {
+            'flag': 'POSSIBLE_NON_CHEST',
+            'signals': signals,
+            'summary': (
+                'POSSIBLE NON-CHEST / UNSUPPORTED IMAGE — Image appearance is not consistent '
+                'with a plain adult chest radiograph, including insufficient repeated bilateral '
+                'rib-like bone bands. It may be angiographic/MR-style vascular imaging, a '
+                'non-chest study, or another unsupported modality.'
+            ),
+        }
+    return {'flag': 'CLEAR', 'signals': [], 'summary': 'Image appearance is compatible with a plain chest radiograph screen.'}
+
+
+def assess_input_suitability(scores_dict, chest_dim, image_type):
+    uncertain, uncertainty_reasons = assess_model_uncertainty(scores_dict)
+    alerts = []
+
+    if image_type is not None and image_type['flag'] == 'POSSIBLE_NON_CHEST':
+        alerts.append(f"⚠ {image_type['summary']}")
+    elif chest_dim is None:
+        alerts.append(
+            '⚠ POSSIBLE NON-CHEST / UNSUPPORTED IMAGE — A plausible chest field could not be '
+            'reliably detected. This may be a non-chest X-ray, a non-radiograph image, a heavily '
+            'cropped film, or an image outside the adult PA chest X-ray training distribution.'
+        )
+    elif chest_dim is not None and chest_dim['flag'] != 'CLEAR':
+        severity = 'INPUT SUITABILITY WARNING'
+        if chest_dim['flag'] == 'LIKELY_PAEDIATRIC':
+            severity = 'INFERENCE SHOULD BE WITHHELD'
+        alerts.append(f"⚠ {severity} — {chest_dim['summary']}")
+    elif uncertain:
+        alerts.append(
+            '⚠ MODEL UNCERTAINTY — '
+            f"{'; '.join(uncertainty_reasons)}. "
+            'Treat the result as indeterminate and check that the image is an adult PA chest X-ray.'
+        )
+
+    return alerts
 
 
 # ── Step 10: Report card renderer ─────────────────────────────────────────────
@@ -434,10 +679,10 @@ def render_report_card_html(pred_class, confidence, full_findings, report, alert
         f'</div>'
         for p, v in top6)
 
-    pneu_score = max(full_findings.get('Pneumonia',0), full_findings.get('Consolidation',0),
-                     full_findings.get('Infiltration',0))
-    pneu_pos   = pneu_score >= THRESHOLD_BORDERLINE
-    pneu_label = 'Pneumonia +' if pneu_pos else 'Pneumonia −'
+    pneu_score = full_findings.get('Pneumonia',0)
+    consol_score = full_findings.get('Consolidation',0)
+    pneu_pos   = pneu_score >= THRESHOLD or consol_score >= CONSOLIDATION_PNEUMONIA_THRESHOLD
+    pneu_label = 'Pneumonia sign' if pneu_pos else 'Non-pneumonia sign'
     pneu_fg    = '#8b1a1a' if pneu_pos else '#1a5c3a'
     pneu_bg    = '#fce8e8' if pneu_pos else '#e6f4eb'
 
@@ -471,7 +716,7 @@ def render_report_card_html(pred_class, confidence, full_findings, report, alert
           <div style="font-size:20px;font-weight:700;color:{pneu_fg};background:{pneu_bg};
                       padding:6px 16px;border-radius:4px">{pneu_label}</div>
           <div style="font-size:12px;color:rgba(255,255,255,.55);margin-top:4px">
-            Pneumonia score {pneu_score*100:.1f}%</div>
+            Pneumonia {pneu_score*100:.1f}% · Consolidation {consol_score*100:.1f}%</div>
         </div>
       </div>
       <div style="padding:14px 18px;background:#fff">
@@ -893,10 +1138,34 @@ scores     = {p: float(v) for p, v in zip(PATHOLOGIES, probs) if p}
 sorted_p   = sorted(scores, key=scores.get, reverse=True)
 top_pred   = sorted_p[0]
 top_score  = scores[top_pred]
+pneumonia_score = scores.get('Pneumonia', 0.0)
+consolidation_score = scores.get('Consolidation', 0.0)
+pneumonia_positive = pneumonia_score >= THRESHOLD or consolidation_score >= CONSOLIDATION_PNEUMONIA_THRESHOLD
+pneumonia_sign  = 'Pneumonia sign' if pneumonia_positive else 'Non-pneumonia sign'
+consolidation_flag = consolidation_score >= CONSOLIDATION_PNEUMONIA_THRESHOLD
 
 # ── Paediatric / positioning warning ─────────────────────────────────────────
+_image_type = assess_plain_chest_xray_appearance(pil_img)
 _dim = assess_chest_dimensions(pil_img)
-if _dim is not None and _dim['flag'] in ('POSSIBLE_PAEDIATRIC', 'LIKELY_PAEDIATRIC'):
+input_suitability_alerts = assess_input_suitability(scores, _dim, _image_type)
+
+if _image_type is not None and _image_type['flag'] == 'POSSIBLE_NON_CHEST':
+    _signals_html = ''.join(f'<li>{s}</li>' for s in _image_type['signals'])
+    st.markdown(f"""
+    <div style="background:rgba(180,40,40,0.18);border:1.5px solid #cc3333;border-radius:10px;
+                padding:16px 20px;margin-bottom:20px;">
+      <div style="font-size:1.05rem;font-weight:700;color:#ff8080;margin-bottom:8px;">⚠ Possible Non-Chest / Unsupported Image</div>
+      <div style="font-size:0.84rem;color:#e09090;line-height:1.65">
+        This image does not look like a plain adult chest X-ray. The DenseNet model is not validated
+        for angiographic/MR-style vascular images, non-chest studies, or other unsupported modalities;
+        inference should be withheld or treated as invalid.<br><br>
+        <strong style="color:#c8a080">Signals detected:</strong>
+        <ul style="margin:6px 0 0 16px;color:#c09080">{_signals_html}</ul>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+elif _dim is not None and _dim['flag'] in ('POSSIBLE_PAEDIATRIC', 'LIKELY_PAEDIATRIC', 'ATYPICAL_POSITIONING'):
     _flag = _dim['flag']
     _signals_html = ''.join(f'<li>{s}</li>' for s in _dim['signals'])
 
@@ -926,6 +1195,37 @@ if _dim is not None and _dim['flag'] in ('POSSIBLE_PAEDIATRIC', 'LIKELY_PAEDIATR
       </div>
     </div>
     """, unsafe_allow_html=True)
+
+elif input_suitability_alerts:
+    _alerts_html = ''.join(f'<li>{a}</li>' for a in input_suitability_alerts)
+    st.markdown(f"""
+    <div style="background:rgba(180,100,20,0.18);border:1.5px solid #cc7722;border-radius:10px;
+                padding:16px 20px;margin-bottom:20px;">
+      <div style="font-size:1.05rem;font-weight:700;color:#ffb36b;margin-bottom:8px;">⚠ Input Suitability Warning</div>
+      <div style="font-size:0.84rem;color:#e0b080;line-height:1.65">
+        <ul style="margin:6px 0 0 16px;color:#d8ad7a">{_alerts_html}</ul>
+      </div>
+    </div>
+    """, unsafe_allow_html=True)
+
+pneumonia_fg = '#ff8a8a' if pneumonia_positive else '#75d69c'
+pneumonia_bg = 'rgba(180,40,40,0.18)' if pneumonia_positive else 'rgba(40,140,80,0.18)'
+pneumonia_border = '#cc3333' if pneumonia_positive else '#2f9b5f'
+consolidation_note = (
+    f'<div style="font-size:0.8rem;color:#ffb36b;margin-top:8px;font-weight:650">'
+    f'⚠ Consolidation pneumonia flag: {consolidation_score:.3f} ≥ {CONSOLIDATION_PNEUMONIA_THRESHOLD:.2f}.</div>'
+    if consolidation_flag else ''
+)
+st.markdown(f"""
+<div class="pneumonia-status" style="background:{pneumonia_bg};border:1.5px solid {pneumonia_border};">
+  <div class="pneumonia-status__sign" style="color:{pneumonia_fg};">{pneumonia_sign}</div>
+  <div class="pneumonia-status__meta">
+    Pneumonia <strong>{pneumonia_score:.3f}</strong> · threshold <strong>{THRESHOLD:.2f}</strong>
+    <span style="color:#6b7a99"> · Consolidation {consolidation_score:.3f} · consolidation threshold {CONSOLIDATION_PNEUMONIA_THRESHOLD:.2f}</span>
+    {consolidation_note}
+  </div>
+</div>
+""", unsafe_allow_html=True)
 
 # ── Layout: slim left panel + wide main area ──────────────────────────────────
 left, main = st.columns([1, 3], gap='large')
@@ -968,6 +1268,7 @@ with main:
                     pred_class, confidence, full_findings, report = classify_and_report(
                         img_hash, WEIGHTS, probs, api_key)
                     pred_class, alerts = apply_guardrails(pred_class, confidence, full_findings)
+                    alerts = input_suitability_alerts + alerts
 
                     # Generate combined pneumonia GradCAM for embedding
                     p_score_r = scores.get('Pneumonia', 0.0)
@@ -1020,12 +1321,17 @@ with main:
         p_score = scores.get('Pneumonia', 0.0)
         c_score = scores.get('Consolidation', 0.0)
         combined_score = max(p_score, c_score)
-        verdict_cls = 'badge badge-high' if combined_score >= THRESHOLD else 'badge badge-low'
+        pneumonia_positive = p_score >= THRESHOLD or c_score >= CONSOLIDATION_PNEUMONIA_THRESHOLD
+        pneumonia_sign = 'Pneumonia sign' if pneumonia_positive else 'Non-pneumonia sign'
+        verdict_cls = 'badge badge-high' if pneumonia_positive else 'badge badge-low'
+        consolidation_cls = 'badge badge-high' if c_score >= CONSOLIDATION_PNEUMONIA_THRESHOLD else 'badge badge-low'
 
         st.markdown(f"""
         <div style="margin-bottom:16px;display:flex;align-items:center;gap:12px">
           <span style="font-size:0.9rem;color:#c8cfe0">Combined pneumonia score</span>
           <span class="score-badge {verdict_cls}">{combined_score:.3f}</span>
+          <span class="score-badge {verdict_cls}">{pneumonia_sign}</span>
+          <span class="score-badge {consolidation_cls}">Consolidation pneumonia flag {'on' if c_score >= CONSOLIDATION_PNEUMONIA_THRESHOLD else 'off'}</span>
           <span style="font-size:0.78rem;color:#6b7a99">
             Pneumonia {p_score:.3f} &nbsp;·&nbsp; Consolidation {c_score:.3f}
           </span>
